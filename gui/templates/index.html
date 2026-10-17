@@ -579,7 +579,16 @@
         const land = () => apiCall('/api/land');
         const rtl = () => apiCall('/api/rtl');
         const guided = () => apiCall('api/guided');
-        const startMission = () => apiCall('/api/mission/start');
+
+        function startMission () {
+            const btn = document.getElememtById('startMissionBtn');
+            btn.disabled = true;
+            btn.textContent = 'Mission Starting...';
+            apiCall('/api/mission/start').then(() => {
+                btn.disabled = false;
+                btn.textContent = 'Start Mission';
+            });
+        }
 
         function takeoff() {
             const altitude = parseFloat(document.getElementById('takeoffAltitude').value) || 10;

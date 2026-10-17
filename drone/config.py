@@ -71,7 +71,7 @@ def setup_logging():
         root_logger.addHandler(console_handler)
     
     # Prevent propagation to avoid duplicate logs
-    root_logger.propagate = False
+    #root_logger.propagate = False
 
 
 class ConnectionConfig:

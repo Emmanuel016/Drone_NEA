@@ -352,8 +352,9 @@ def start_mission():
     drone_controller = current_app.drone_controller
     
     try:
+        #return jsonify({'success': True, 'message': 'Mission execution started'})
         success = drone_controller.start_mission()
-        return jsonify({'success': success, 'message': 'Mission started' if success else 'Mission start failed'})
+        return jsonify({'success': success, 'message': 'Mission Executed Successfully' if success else 'Mission failed'})
     except Exception as e:
         return handle_error(e)
 

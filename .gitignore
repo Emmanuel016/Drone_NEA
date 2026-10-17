@@ -41,8 +41,7 @@ venv.bak/
 .DS_Store
 
 # Logs
-logs/
-drone.log
+logs/drone.log
 
 *.log
 
