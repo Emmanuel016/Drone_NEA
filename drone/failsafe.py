@@ -375,6 +375,7 @@ class Failsafe:
                 self._on_critical(reason)
             if config.failsafe.RTL_ON_CRITICAL:
                 self.control.rtl()
+                self.control.land()
             
         elif level == FailsafeLevel.EMERGENCY:
             # Immediate RTL or emergency land
@@ -435,9 +436,11 @@ if __name__ == "__main__":
     
     try:
         connection.connect()
-        control = Control(connection)
-        telemetry = Telemetry(connection)
-        failsafe = Failsafe(connection, control, telemetry)
+        message_receiver = MessageReceiver(connection)
+        message_receiver.start()
+        telemetry = Telemetry(connection, message_receiver)
+        control = Control(connection, telemetry, message_receiver)
+        failsafe = Failsafe(connection, control, telemetry, message_receiver)
         
         print("=== Failsafe Status ===")
         print(failsafe.get_status())
@@ -457,5 +460,6 @@ if __name__ == "__main__":
     except ConnectionError as e:
         logger.error(e)
     finally:
+        message_receiver.stop()
         if connection.is_connected():
             connection.disconnect()

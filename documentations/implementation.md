@@ -419,7 +419,7 @@ def test_battery_warning(self):
 ```python
 # Supports multiple connection types
 "tcp:127.0.0.1:5760"      # TCP connection
-"udpin:0.0.0.0:14551"    # UDP input
+"udpin:0.0.0.0:14560"    # UDP input
 "COM3:115200"            # Serial connection
 ```
 

@@ -36,7 +36,7 @@ class TestDroneController(unittest.TestCase):
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        result = controller.connect("udpin:0.0.0.0:14551")
+        result = controller.connect("udpin:0.0.0.0:14560")
         
         self.assertTrue(result)
         self.assertTrue(controller._connected)
@@ -50,7 +50,7 @@ class TestDroneController(unittest.TestCase):
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        result = controller.connect("udpin:0.0.0.0:14551")
+        result = controller.connect("udpin:0.0.0.0:14560")
         
         self.assertFalse(result)
         self.assertFalse(controller._connected)
@@ -65,7 +65,7 @@ class TestDroneController(unittest.TestCase):
         controller = DroneController()
         
         with self.assertRaises(Exception) as context:
-            controller.connect("udpin:0.0.0.0:14551")
+            controller.connect("udpin:127.0.0.1:14560")
         
         self.assertIn("Connection failed", str(context.exception))
     
@@ -212,7 +212,7 @@ class TestDroneController(unittest.TestCase):
         """Test getting drone status."""
         mock_drone = Mock()
         mock_drone.connection = Mock()
-        mock_drone.connection.connection_string = "udpin:0.0.0.0:14551"
+        mock_drone.connection.connection_string = "udpin:0.0.0.0:14560"
         mock_drone.control = Mock()
         mock_drone.control.is_armed.return_value = False
         mock_drone.control.get_mode.return_value = "GUIDED"
@@ -226,7 +226,7 @@ class TestDroneController(unittest.TestCase):
         
         self.assertTrue(status['connected'])
         self.assertTrue(status['initialized'])
-        self.assertEqual(status['connection_string'], "udpin:0.0.0.0:14551")
+        self.assertEqual(status['connection_string'], "udpin:0.0.0.0:14560")
         self.assertFalse(status['armed'])
         self.assertEqual(status['mode'], "GUIDED")
     

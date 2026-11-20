@@ -131,7 +131,7 @@ def test_connect_endpoint_success(self):
         mock_controller.connect.return_value = True
         
         response = self.client.post('/api/connect', 
-                                   json={'connection_string': 'udpin:0.0.0.0:14551'})
+                                   json={'connection_string': 'udpin:0.0.0.0:14560'})
         
         self.assertEqual(response.status_code, 200)
         data = json.loads(response.data)
@@ -218,7 +218,7 @@ python3 Tools/autotest/sim_vehicle.py \
 def test_udp_connection(self):
     """Test UDP connection to SITL simulation"""
     connection = Connection(ConnectionConfig())
-    result = connection.connect("udpin:127.0.0.1:14551")
+    result = connection.connect("udpin:0.0.0.0:14560")
     
     self.assertTrue(result)
     self.assertTrue(connection.is_connected())
@@ -229,7 +229,7 @@ def test_udp_connection(self):
 def test_heartbeat_detection(self):
     """Test heartbeat message detection"""
     connection = Connection(ConnectionConfig())
-    connection.connect("udpin:127.0.0.1:14551")
+    connection.connect("udpin:0.0.0.0:14560")
     
     heartbeat = connection.wait_for_heartbeat(timeout=10)
     self.assertIsNotNone(heartbeat)

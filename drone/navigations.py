@@ -13,6 +13,7 @@ from drone.connection import Connection
 from drone.control import Control
 from drone.exceptions import ConnectionError as DroneConnectionError
 from drone.telemetry import Telemetry
+from drone.message_receiver import MessageReceiver
 from drone.config import config
 import math
 from math import radians, sin, cos, sqrt, asin
@@ -474,8 +475,10 @@ if __name__ == "__main__":
     
     try:
         connection.connect()
-        control = Control(connection)
-        telemetry = Telemetry(connection)
+        message_receiver = MessageReceiver(connection)
+        message_receiver.start()
+        telemetry = Telemetry(connection, message_receiver)
+        control = Control(connection, telemetry, message_receiver)
         navigation = Navigation(connection, control, telemetry)
         
         # Example: Fly a rectangular pattern
@@ -497,5 +500,6 @@ if __name__ == "__main__":
     except Exception as error:
         logger.error(error)
     finally:
+        message_receiver.stop()
         connection.disconnect()
 

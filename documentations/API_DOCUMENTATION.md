@@ -47,7 +47,7 @@ Establishes connection to the drone MAVLink interface.
 **Request Body:**
 ```json
 {
-  "connection_string": "udpin:0.0.0.0:14551",
+  "connection_string": "udpin:0.0.0.0:14560",
   "baud": 115200,
   "timeout": 30
 }
@@ -583,7 +583,7 @@ Gets comprehensive drone status for UI sync.
   "status": {
     "connected": true,
     "initialized": true,
-    "connection_string": "udpin:0.0.0.0:14551",
+    "connection_string": "udpin:0.0.0.0:14560",
     "armed": false,
     "mode": "GUIDED"
   }
@@ -808,7 +808,7 @@ Currently not implemented. Recommended for production:
 ```bash
 curl -X POST http://localhost:5000/api/connect \
   -H "Content-Type: application/json" \
-  -d '{"connection_string": "udpin:0.0.0.0:14551"}'
+  -d '{"connection_string": "udpin:0.0.0.0:14560"}'
 ```
 
 **Arm drone:**

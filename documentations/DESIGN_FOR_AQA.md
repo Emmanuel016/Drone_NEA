@@ -78,7 +78,7 @@ Telemetry ← WebSocket ← Telemetry Manager ← Drone Modules ← MAVLink
 ```python
 class ConnectionConfig:
     DEFAULT_TCP: str = "tcp:127.0.0.1:5760"
-    DEFAULT_UDP: str = "udpin:0.0.0.0:14551"
+    DEFAULT_UDP: str = "udpin:0.0.0.0:14560"
     DEFAULT_BAUD: int = 115200
     DEFAULT_TIMEOUT: int = 30
     MAX_RETRIES: int = 3

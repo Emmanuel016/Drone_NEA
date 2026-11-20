@@ -203,17 +203,24 @@ The project will be considered successful if:
 
 ---
 
-## Appendix: Technical Setup Commands
+### Important: My actual installation paths
+Keep this reference:
+Component	Correct path
+ArduPilot	~/development/ardupilot
+Virtual environment	~/development/ardupilot/venv
+SITL launcher	~/development/ardupilot/Tools/autotest/sim_vehicle.py
+ArduCopter executable	~/development/ardupilot/build/sitl/bin/arducopter
+DroneNEA UDP endpoint	127.0.0.1:14560
 
 ### Command for running the SITL drone
 ```bash
-cd ~/ardupilot
-source ~/ardupilot-venv/bin/activate
-python3 Tools/autotest/sim_vehicle.py \
+cd ~/development/ardupilot
+source venv/bin/activate
+
+python Tools/autotest/sim_vehicle.py \
 -v ArduCopter \
---console \
---out=172.24.192.1:14550 \
---out=172.24.192.1:14551
+--out=172.24.176.1:14560 \
+--out=172.24.176.1:14550
 ```
 
 This is the command for running the drone simulation and should be run on Ubuntu with virtual environment activated in the ArduPilot folder.

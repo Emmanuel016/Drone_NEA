@@ -44,47 +44,82 @@ class Connection:
     def connect(self, connection_string=None, baud=None, timeout=None) -> bool:
         """
         Connect to an ArduPilot vehicle.
-        Parameters: connection_string: str MAVLink connection string.
-        baud: int Serial baud rate (ignored for UDP/TCP).
-        timeout: int Heartbeat timeout in seconds.
+        Parameters:
+            connection_string: str MAVLink connection string.
+            baud: int Serial baud rate (ignored for UDP/TCP).
+            timeout: int Heartbeat timeout in seconds (uses config default if not provided).
         Returns: mavutil.mavfile Active MAVLink connection.
         Raises: DroneConnectionError If the connection cannot be established.
         """
         # Use config defaults if not provided
         if connection_string is None:
-            connection_string = config.connection.DEFAULT_UDP
+            connection_string = config.connection.get_default_connection()
         if baud is None:
             baud = config.connection.DEFAULT_BAUD
         if timeout is None:
-            timeout = config.connection.DEFAULT_TIMEOUT
-        
-        if self._connected:
+            timeout = config.connection.HEARTBEAT_TIMEOUT
+
+        if self._connected and self.master is not None:
             logger.warning("Already connected.")
             return self.master
+
+        # Retry loop for MAVLink connection establishment only
+        connection_attempt = 0
         for attempt in range(config.connection.MAX_RETRIES):
-          try:
-            logger.info("Connecting to ArduPilot...")
-            self.connection_string = connection_string
-            self.master = mavutil.mavlink_connection(
-                connection_string,
-                baud=baud
-            )
-            self.wait_for_heartbeat(timeout)
-            logger.info("Connection established.")
+            try:
+                logger.info("Connecting to ArduPilot...")
+                logger.info(f"Using connection string: {connection_string} (attempt {attempt + 1}/{config.connection.MAX_RETRIES})")
+                self.connection_string = connection_string
+                self.master = mavutil.mavlink_connection(
+                    connection_string,
+                    baud=baud
+                )
+                logger.info("MAVLink connection established, waiting for heartbeat...")
+                connection_attempt = attempt + 1
+                break  # Connection established, exit retry loop
+
+            except Exception as error:
+                # Close failed connection and reset state before retry
+                if self.master:
+                    try:
+                        self.master.close()
+                    except Exception:
+                        pass
+                self.master = None
+                self._connected = False
+                self.connection_string = None
+
+                logger.error(f"Connection failed: {type(error).__name__}: {error}")
+                if attempt < config.connection.MAX_RETRIES - 1:
+                    retry_delay = config.connection.RETRY_DELAY
+                    logger.info(f"Retrying in {retry_delay} seconds...")
+                    time.sleep(retry_delay)
+                else:
+                    details = {
+                        "attempts": config.connection.MAX_RETRIES,
+                        "last_error": str(error)
+                    }
+                    raise DroneConnectionError(
+                        f"Unable to establish MAVLink connection after {config.connection.MAX_RETRIES} attempts: {error}",
+                        details=details
+                    )
+      
+        heartbeat_timeout = config.connection.QUICK_FAIL_TIMEOUT if connection_attempt == 1 else timeout
+        try:
+            self.wait_for_heartbeat(heartbeat_timeout)
+            if self._connected:
+                logger.info("Connection established.")
+            else:
+                raise DroneConnectionError("Heartbeat not received.")
+
             self.print_connection_info()
             return self.master
-          except Exception as error:
-            self._connected = False
-            self.master = None
-            logger.error(f"Connection failed: {type(error).__name__}: {error}")
-            if attempt < config.connection.MAX_RETRIES - 1:
-                logger.info(f"Retrying in {config.connection.RETRY_DELAY} seconds...")
-                time.sleep(config.connection.RETRY_DELAY)
-            else:
-                raise DroneConnectionError(
-                    f"Unable to connect to ArduPilot after {config.connection.MAX_RETRIES} maximum attempts: {error}",
-                    details={"attempts": config.connection.MAX_RETRIES, "last_error": str(error)}
-                )
+
+        except DroneConnectionError as error:
+            # Heartbeat failure - close connection and raise immediately (no retry)
+            self.disconnect()
+            logger.error(f"Heartbeat failed: {error}")
+            raise
 
     def disconnect(self):
         """
@@ -103,12 +138,12 @@ class Connection:
         """
         # Use config defaults if not provided
         if connection_string is None:
-            connection_string = config.connection.DEFAULT_UDP
+            connection_string = config.connection.get_default_connection()
         if baud is None:
             baud = config.connection.DEFAULT_BAUD
         if timeout is None:
-            timeout = config.connection.DEFAULT_TIMEOUT
-        
+            timeout = config.connection.HEARTBEAT_TIMEOUT
+
         logger.info("Reconnecting...")
         self.disconnect()
         return self.connect(connection_string, baud, timeout)
@@ -123,28 +158,35 @@ class Connection:
         Raises: DroneConnectionError If no heartbeat is received.
         """
         if timeout is None:
-            timeout = config.connection.DEFAULT_TIMEOUT
+            timeout = config.connection.HEARTBEAT_TIMEOUT
         if self.master is None:
             raise DroneConnectionError("No MAVLink connection exists.")
-        
-        logger.info("Waiting for heartbeat...")
+
+        logger.info(f"Waiting for heartbeat (timeout: {timeout}s)...")
         start = time.time()
         try:
-            self.master.wait_heartbeat(timeout=timeout)
+            Heartbeat = self.master.wait_heartbeat(timeout=timeout)
+            if Heartbeat is None:
+                raise DroneConnectionError(f"No heartbeat received within {timeout} seconds. Check connection.")
             self._connected = True
             elapsed = time.time() - start
             logger.info(
                 "Heartbeat received "
                 f"(System={self.master.target_system}, "
-                f"Component={self.master.target_component})"
+                f"Component={self.master.target_component})",
+                f"Source System: {Heartbeat.get_srcSystem()}",
+                f"Source Component: {Heartbeat.get_srcComponent()}",
+                f"Autopilot: {Heartbeat.autopilot}",
+                f"Vehicle Type: {Heartbeat.type}",
             )
-            logger.info(f"Heartbeat received after "f"{elapsed:.2f} seconds.")
-            msg = self.master.recv_match(
-                blocking=True,
-                timeout=2
-            )
-            if msg:
-                logger.info(f"First MAVLink message: "f"{msg.get_type()}")
+            if config.logging.ENABLE_DEBUG:
+                logger.info(f"Heartbeat received after {elapsed:.2f} seconds.")
+                if elapsed > timeout:
+                    logger.warning(f"Heartbeat took longer than expected ({timeout}s).")
+
+            logger.info(f"Autopilot: {Heartbeat.autopilot}, Vehicle Type: {Heartbeat.type}")
+
+            return Heartbeat
         except Exception as error:
             self._connected = False
             raise DroneConnectionError(f"Failed to receive heartbeat: {error}")

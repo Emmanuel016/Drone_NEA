@@ -358,7 +358,7 @@ from drone.config import ConnectionConfig
 
 config = ConnectionConfig()
 connection = Connection(config)
-success = connection.connect("udpin:127.0.0.1:14551")
+success = connection.connect("udpin:0.0.0.0:14560")
 ```
 
 **Mission Planning Example:**
@@ -378,7 +378,7 @@ waypoint = Waypoint(
 ```bash
 curl -X POST http://localhost:5000/api/connect \
   -H "Content-Type: application/json" \
-  -d '{"connection_string": "udpin:0.0.0.0:14551"}'
+  -d '{"connection_string": "udpin:0.0.0.0:14560"}'
 ```
 
 ---

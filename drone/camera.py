@@ -693,8 +693,10 @@ if __name__ == "__main__":
     
     try:
         connection.connect()
-        telemetry = Telemetry(connection)
-        camera = Camera(connection, telemetry)
+        message_receiver = MessageReceiver(connection)
+        message_receiver.start()
+        telemetry = Telemetry(connection, message_receiver)
+        camera = Camera(connection, telemetry, message_receiver=message_receiver)
         
         print("=== Camera Status ===")
         print(camera.get_camera_status())
@@ -707,5 +709,6 @@ if __name__ == "__main__":
     except ConnectionError as e:
         logger.error(e)
     finally:
+        message_receiver.stop()
         if connection.is_connected():
             connection.disconnect()

@@ -104,11 +104,11 @@ class Drone:
         """
         # Use config defaults if not provided
         if connection_string is None:
-            connection_string = config.connection.DEFAULT_UDP
+            connection_string = config.connection.get_default_connection()
         if baud is None:
             baud = config.connection.DEFAULT_BAUD
         if timeout is None:
-            timeout = config.connection.DEFAULT_TIMEOUT
+            timeout = config.connection.HEARTBEAT_TIMEOUT
         if self._initialized:
             logger.warning("Drone already initialized")
             return True

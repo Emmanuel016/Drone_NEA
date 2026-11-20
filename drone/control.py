@@ -36,14 +36,16 @@ class Control:
     • Position Hold
     • Telemetry Helpers
     """
-    def __init__(self, connection: Connection, telemetry: Telemetry = None, message_receiver: MessageReceiver = None):
+    def __init__(self, connection: Connection, telemetry: Telemetry, message_receiver: MessageReceiver):
         """
         Create a new flight controller.
-        Parameters: 
+        Parameters:
             connection: Active MAVLink connection.
-            telemetry: Optional Telemetry instance for emergency operations.
-            message_receiver: Optional central message receiver for efficient message handling.
+            telemetry: Telemetry instance for emergency operations.
+            message_receiver: Central message receiver - required as single owner of MAVLink messages.
         """
+        if message_receiver is None:
+            raise ValueError("message_receiver is required - central receiver must be the single owner of MAVLink messages")
         self.connection = connection
         self.master = connection.get_master()
         self.telemetry = telemetry
@@ -57,28 +59,16 @@ class Control:
             raise DroneConnectionError("Drone is not connected.")
 
     def _wait_for_mode(self, mode, timeout=20):
-        #Wait until the requested flight mode is active.
+        """Wait until the requested flight mode is active."""
         start = time.time()
         while time.time() - start < timeout:
-            # Try to get heartbeat from message receiver cache first
-            if self.message_receiver:
-                hb = self.message_receiver.get_cached_message("HEARTBEAT")
-                if hb is None:
-                    # Fallback to direct recv_match if cache is empty
-                    hb = self.master.recv_match(
-                        type="HEARTBEAT",
-                        blocking=True,
-                        timeout=1)
-            else:
-                # Fallback to direct recv_match for backward compatibility
-                hb = self.master.recv_match(
-                    type="HEARTBEAT",
-                    blocking=True,
-                    timeout=1)
-            
+            # Get heartbeat from message receiver cache (central receiver is single owner)
+            hb = self.message_receiver.get_cached_message("HEARTBEAT")
             if hb is None:
-                logger.info(f"An error occurred while waiting for mode change.")
+                logger.warning("No heartbeat in cache - receiver may not have received it yet")
+                time.sleep(0.1)
                 continue
+
             current = self.master.flightmode
             logger.info(f"Current mode: {current}")
 
@@ -400,10 +390,12 @@ class Control:
 # Standalone Test
 if __name__ == "__main__":
     connection = Connection()
-    telemetry = Telemetry(connection)
     try:
         connection.connect()
-        control = Control(connection, telemetry)
+        message_receiver = MessageReceiver(connection)
+        message_receiver.start()
+        telemetry = Telemetry(connection, message_receiver)
+        control = Control(connection, telemetry, message_receiver)
         control.set_mode("GUIDED")
         control.arm()
         control.takeoff(5)
@@ -415,4 +407,5 @@ if __name__ == "__main__":
     except Exception as error:
         logger.error(error)
     finally:
+        message_receiver.stop()
         connection.disconnect()

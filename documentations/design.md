@@ -136,7 +136,7 @@ config.py (Configuration)
 
 **Configuration**:
 - `DEFAULT_TCP`: "tcp:127.0.0.1:5760"
-- `DEFAULT_UDP`: "udpin:0.0.0.0:14551"
+- `DEFAULT_UDP`: "udpin:0.0.0.0:14560"
 - `DEFAULT_BAUD`: 115200
 - `DEFAULT_TIMEOUT`: 30 seconds
 - `MAX_RETRIES`: 3 attempts

@@ -65,10 +65,10 @@ class TestDroneControllerMock(unittest.TestCase):
         mock_controller._connected = False
         mock_controller.connect.return_value = True
         
-        result = mock_controller.connect("udpin:0.0.0.0:14551")
+        result = mock_controller.connect("udpin:0.0.0.0:14560")
         
         self.assertTrue(result)
-        mock_controller.connect.assert_called_once_with("udpin:0.0.0.0:14551")
+        mock_controller.connect.assert_called_once_with("udpin:0.0.0.0:14560")
     
     def test_drone_controller_connect_failure(self):
         """Test drone controller connect failure."""

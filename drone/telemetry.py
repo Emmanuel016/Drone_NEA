@@ -28,14 +28,20 @@ class Telemetry:
     • Heartbeat
     """
 
-    def __init__(self, connection: Connection, message_receiver: MessageReceiver = None):
+    def __init__(self, connection: Connection, message_receiver: MessageReceiver):
+        """
+        Initialize telemetry with a connection and message receiver.
+        The message receiver is required - it is the single owner of incoming MAVLink messages.
+        All telemetry data comes from the receiver's cache, no direct MAVLink reads.
+        """
+        if message_receiver is None:
+            raise ValueError("message_receiver is required - central receiver must be the single owner of MAVLink messages")
         self.connection = connection
         self.master = connection.get_master()
         self.message_receiver = message_receiver
-        
-        # Subscribe to relevant messages if receiver is provided
-        if self.message_receiver:
-            self._setup_message_subscriptions()
+
+        # Subscribe to relevant messages through the central receiver
+        self._setup_message_subscriptions()
 
     def _setup_message_subscriptions(self):
         """
@@ -82,23 +88,18 @@ class Telemetry:
 
     def _receive(self, message_type):
         """
-        Receive a MAVLink message.
-        Returns the latest message of the requested type.
-        Uses message receiver cache if available, otherwise falls back to direct recv_match.
+        Receive a MAVLink message from the central receiver's cache.
+        The central receiver is the single owner of incoming MAVLink messages.
+        This method never reads directly from the MAVLink connection.
         """
         self._check_connection()
-        # Try to get from message receiver cache first
-        if self.message_receiver:
-            cached_msg = self.message_receiver.get_cached_message(message_type)
-            if cached_msg:
-                return cached_msg
-        
-        # Fallback to direct recv_match for backward compatibility
-        return self.master.recv_match(
-            type=message_type,
-            blocking=True,
-            timeout=2
-        )
+        if not self.message_receiver:
+            raise DroneConnectionError("Message receiver not available - central receiver must be initialized")
+
+        cached_msg = self.message_receiver.get_cached_message(message_type)
+        if cached_msg is None:
+            logger.warning(f"No cached message available for {message_type} - receiver may not have received it yet")
+        return cached_msg
 
     def get_flight_mode(self):
         """
@@ -306,13 +307,21 @@ class Telemetry:
 
     def wait_for_heartbeat(self):
         """
-        Wait for a heartbeat.
+        Wait for a heartbeat from the central receiver's cache.
         Returns True if received.
         """
         self._check_connection()
-        self.master.wait_heartbeat(timeout=5)
-        logger.info("Heartbeat received.")
-        return True
+        # Wait for heartbeat in cache (receiver handles the actual wait)
+        start = time.time()
+        timeout = 5
+        while time.time() - start < timeout:
+            heartbeat = self.message_receiver.get_cached_message('HEARTBEAT')
+            if heartbeat:
+                logger.info("Heartbeat received.")
+                return True
+            time.sleep(0.1)
+        logger.warning("Timed out waiting for heartbeat in cache.")
+        return False
     
     def get_message(self, message_type):
        """Receive any MAVLink message.
@@ -343,7 +352,10 @@ if __name__ == "__main__":
     connection = Connection()
     try:
         connection.connect()
-        telemetry = Telemetry(connection)
+        # Create message receiver (required - central receiver is single owner of MAVLink messages)
+        message_receiver = MessageReceiver(connection)
+        message_receiver.start()
+        telemetry = Telemetry(connection, message_receiver)
 
         telemetry.get_flight_mode()
         telemetry.get_system_status()
@@ -355,6 +367,7 @@ if __name__ == "__main__":
         telemetry.get_battery()
         telemetry.get_gps()
 
+        message_receiver.stop()
     except Exception as error:
         logger.error(error)
     finally:

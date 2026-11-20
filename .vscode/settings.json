@@ -6,5 +6,6 @@
     "plaintext": true,
     "markdown": true,
     "scminput": false
-  }
+  },
+  "python.terminal.useEnvFile": true
 }

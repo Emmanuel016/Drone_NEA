@@ -56,12 +56,16 @@ class MessageReceiver:
         # Message cache (latest message of each type)
         self._message_cache: Dict[str, Any] = {}
         self._cache_lock = threading.Lock()
-        
+
+        # Message timestamps (when each message type was last received)
+        self._message_timestamps: Dict[str, float] = {}
+        self._timestamps_lock = threading.Lock()
+
         # Receiver thread management
         self._receiver_running = False
         self._receiver_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
-        
+
         # Statistics
         self._message_count = 0
         self._stats_lock = threading.Lock()
@@ -142,6 +146,40 @@ class MessageReceiver:
         """
         with self._cache_lock:
             return self._message_cache.copy()
+
+    def get_message_timestamp(self, message_type: str) -> Optional[float]:
+        """
+        Get the timestamp when a message type was last received.
+        Parameters:
+            message_type: str - MAVLink message type
+        Returns:
+            Timestamp (monotonic time) or None if never received
+        """
+        with self._timestamps_lock:
+            return self._message_timestamps.get(message_type)
+
+    def get_all_message_timestamps(self) -> Dict[str, float]:
+        """
+        Get all message timestamps.
+        Returns:
+            Dict of message types to their last receive timestamps
+        """
+        with self._timestamps_lock:
+            return self._message_timestamps.copy()
+
+    def get_cached_message_with_timestamp(self, message_type: str) -> tuple[Optional[Any], Optional[float]]:
+        """
+        Get a cached message along with its timestamp.
+        Parameters:
+            message_type: str - MAVLink message type
+        Returns:
+            Tuple of (message, timestamp) or (None, None) if not available
+        """
+        with self._cache_lock:
+            msg = self._message_cache.get(message_type)
+        with self._timestamps_lock:
+            timestamp = self._message_timestamps.get(message_type)
+        return msg, timestamp
     
     def start(self):
         """Start the message receiver thread."""
@@ -194,20 +232,23 @@ class MessageReceiver:
     def _process_message(self, msg):
         """
         Process a received message and distribute to subscribers.
-        
+
         Parameters:
             msg: MAVLink message
         """
         msg_type = msg.get_type()
-        
+        current_time = time.monotonic()
+
         # Update statistics
         with self._stats_lock:
             self._message_count += 1
-        
-        # Cache the message
+
+        # Cache the message and update timestamp
         with self._cache_lock:
             self._message_cache[msg_type] = msg
-        
+        with self._timestamps_lock:
+            self._message_timestamps[msg_type] = current_time
+
         # Get subscribers for this message type
         with self._subscribers_lock:
             subscribers = []
@@ -217,7 +258,7 @@ class MessageReceiver:
             # Add universal subscribers (subscribed to all messages)
             if '*' in self._subscribers:
                 subscribers.extend(self._subscribers['*'])
-        
+
         # Distribute message to subscribers
         for callback in subscribers:
             try:

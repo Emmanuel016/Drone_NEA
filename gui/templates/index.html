@@ -300,11 +300,11 @@
                 <h2>🔗 Connection Settings</h2>
                 <div class="form-group">
                     <label>Connection String</label>
-                    <input type="text" id="connectionString" value="{{ config.connection.DEFAULT_UDP|default('udp:127.0.0.1:14550') }}">
+                    <input type="text" id="connectionString" value="{{ config.connection.DEFAULT_UDP|default('udpin:0.0.0.0:14560') }}">
                 </div>
                 <div class="form-group">
                     <label>Baud Rate</label>
-                    <input type="number" id="baudRate" value="{{ config.connection.DEFAULT_BAUD|default(57600) }}">
+                    <input type="number" id="baudRate" value="{{ config.connection.DEFAULT_BAUD|default(115200) }}">
                 </div>
                 <div class="form-group">
                     <label>Timeout (seconds)</label>
@@ -581,7 +581,7 @@
         const guided = () => apiCall('api/guided');
 
         function startMission () {
-            const btn = document.getElememtById('startMissionBtn');
+            const btn = document.getElementById('startMissionBtn');
             btn.disabled = true;
             btn.textContent = 'Mission Starting...';
             apiCall('/api/mission/start').then(() => {

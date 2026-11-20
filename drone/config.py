@@ -77,18 +77,50 @@ def setup_logging():
 class ConnectionConfig:
     """Connection-related configuration parameters."""
     
-    # Default connection strings
-    DEFAULT_TCP = "tcp:127.0.0.1:5760"
-    DEFAULT_UDP = "udpin:0.0.0.0:14551"
+    # SITL / port constants
+    # ArduPilot SITL (sim_vehicle.py / MAVProxy) convention:
+    #   14550 = primary telemetry output (MAVProxy console, telemetry)
+    #   14560 = secondary output used by companion apps (this project)
+    #   5760  = TCP port when a TCP server is running on the SITL host
+    SITL_UDP_PORT = 14560
+    SITL_TCP_PORT = 5760
+    SITL_DEFAULT_SYSID = 255
+    
+    # Connection strings (overridable via environment variables)
+    # For WSL2/Ubuntu SITL: sim_vehicle.py must stream to the Windows
+    # host IP, e.g. --out=172.24.176.1:14560, and this side listens
+    # with udpin:0.0.0.0:14560.
+    DEFAULT_TCP = os.getenv(
+        "DRONE_TCP_CONNECTION", "tcp:127.0.0.1:5760"
+    )
+    DEFAULT_UDP = os.getenv(
+        "DRONE_UDP_CONNECTION", "udpin:0.0.0.0:14560"
+    )
+    
+    # Fallback connection strings used when the environment profile
+    # does not define one.
+    FALLBACK_CONNECTION = "udpin:0.0.0.0:14560"
+    
+    @classmethod
+    def get_default_connection(cls, environment: str = None) -> str:
+        """
+        Resolve the connection string for the active environment.
+        Priority: DRONE_CONNECTION_STRING env var > profile > DEFAULT_UDP.
+        """
+        env_override = os.getenv("DRONE_CONNECTION_STRING")
+        if env_override:
+            return env_override
+        profile = EnvironmentConfig.get_profile(environment)
+        return profile.get("connection") or cls.DEFAULT_UDP
     
     # Serial connection settings
     DEFAULT_BAUD = 115200
-    
+
     # Timeouts
-    DEFAULT_TIMEOUT = 30  # seconds for connection
-    HEARTBEAT_TIMEOUT = 30  # seconds for heartbeat
+    HEARTBEAT_TIMEOUT = 10  # seconds for heartbeat (single defined timeout)
+    QUICK_FAIL_TIMEOUT = 20 # seconds for first attempt (quick network detection)
     MESSAGE_TIMEOUT = 2  # seconds for MAVLink messages
-    
+
     # Retry settings
     MAX_RETRIES = 3
     RETRY_DELAY = 2  # seconds
@@ -281,6 +313,7 @@ class LoggingConfig:
     LOG_LEVEL = "INFO"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
     CONSOLE_LOG_LEVEL = "INFO"
     FILE_LOG_LEVEL = "INFO"
+    ENABLE_DEBUG = "True"
     
     # Log format
     LOG_FORMAT = "%(asctime)s %(levelname)s: %(message)s"
@@ -322,12 +355,21 @@ class EnvironmentConfig:
             "log_level": "INFO",
         },
         "testing": {
-            "connection": "udpin:0.0.0.0:14551",
+            "connection": "udpin:0.0.0.0:14560",
             "timeout": 10,
             "log_level": "WARNING",
         },
+        # Ubuntu/WSL2 ArduPilot SITL: SITL streams UDP to the Windows
+        # host IP (172.24.176.1) on port 14560; this side listens on all interfaces.
         "sitl": {
-            "connection": "udpin:0.0.0.0:14551",
+            "connection": ConnectionConfig.DEFAULT_UDP,
+            "timeout": 30,
+            "log_level": "INFO",
+        },
+        # Same-host SITL (running this app inside the SITL machine/WSL):
+        # loopback UDP works directly.
+        "sitl_local": {
+            "connection": "udpin:127.0.0.1:14560",
             "timeout": 30,
             "log_level": "INFO",
         },

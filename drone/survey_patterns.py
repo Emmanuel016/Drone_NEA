@@ -49,7 +49,7 @@ class SurveyPattern:
         """Generate waypoints for the pattern. Must be implemented by subclasses."""
         raise NotImplementedError("Subclasses must implement generate_waypoints()")
     
-    def execute_pattern(self, timeout_per_waypoint: int = 120) -> bool:
+    def execute_pattern(self, timeout_per_waypoint: int = config.navigation.MODE_CHANGE_TIMEOUT) -> bool:
         """
         Execute the survey pattern.
         
@@ -570,7 +570,7 @@ if __name__ == "__main__":
             return math.sqrt(
                 (wp1.latitude - wp2.latitude)**2 +
                 (wp1.longitude - wp2.longitude)**2
-            ) * 111319.9  # Approximate
+            ) * config.navigation.METERS_PER_DEGREE
     
     mock_nav = MockNavigation()
     survey = SurveyPatterns(mock_nav)
