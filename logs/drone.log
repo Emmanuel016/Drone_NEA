@@ -60730,3 +60730,18 @@
 2026-11-20 INFO: Disconnected from ArduPilot.
 2026-11-20 INFO: Drone system shutdown complete
 2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:04:16] "POST /api/disconnect HTTP/1.1" 200 -
+2026-11-20 INFO:  * Detected change in 'c:\\Users\\ugwue\\Documents\\DroneNEA\\drone\\failsafe.py', reloading
+2026-11-20 INFO:  * Restarting with stat
+2026-11-20 INFO: Initializing Drone interface...
+2026-11-20 INFO: Drone interface initialized (not connected)
+2026-11-20 WARNING:  * Debugger is active!
+2026-11-20 INFO:  * Debugger PIN: 919-917-875
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /socket.io/?EIO=4&transport=polling&t=Q7usqcc HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /socket.io/?EIO=4&transport=polling&t=Q7usqVi HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "POST /socket.io/?EIO=4&transport=polling&t=Q7usr5_&sid=P0hD0R7_ZxyrZZw9AAAB HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "POST /socket.io/?EIO=4&transport=polling&t=Q7usr63&sid=D6ysI7N38XW8OdwHAAAA HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /socket.io/?EIO=4&transport=polling&t=Q7usr6A&sid=P0hD0R7_ZxyrZZw9AAAB HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /socket.io/?EIO=4&transport=polling&t=Q7usr6E&sid=D6ysI7N38XW8OdwHAAAA HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /api/status HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /socket.io/?EIO=4&transport=polling&t=Q7usr8F&sid=D6ysI7N38XW8OdwHAAAA HTTP/1.1" 200 -
+2026-11-20 INFO: 127.0.0.1 - - [20/Nov/2026 12:08:05] "GET /api/status HTTP/1.1" 200 -

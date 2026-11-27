@@ -14,18 +14,19 @@ class TestDroneController(unittest.TestCase):
     def setUp(self):
         """Set up test fixtures."""
         self.controller = DroneController()
-        self.assertFalse(self.controller._connected)
+        self.assertFalse(self.controller.connected)
     
     @patch('gui.models.drone_controller.Drone')
     def test_initialization(self, mock_drone_class):
         """Test DroneController initialization."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = False
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
         
         self.assertIsNotNone(controller.drone)
-        self.assertFalse(controller._connected)
+        self.assertFalse(controller.connected)
         mock_drone_class.assert_called_once()
     
     @patch('gui.models.drone_controller.Drone')
@@ -33,13 +34,14 @@ class TestDroneController(unittest.TestCase):
         """Test successful connection."""
         mock_drone = Mock()
         mock_drone.Start.return_value = True
+        mock_drone.is_connected.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
         result = controller.connect("udpin:0.0.0.0:14560")
         
         self.assertTrue(result)
-        self.assertTrue(controller._connected)
+        self.assertTrue(controller.connected)
         mock_drone.Start.assert_called_once()
     
     @patch('gui.models.drone_controller.Drone')
@@ -47,13 +49,14 @@ class TestDroneController(unittest.TestCase):
         """Test connection failure."""
         mock_drone = Mock()
         mock_drone.Start.return_value = False
+        mock_drone.is_connected.return_value = False
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
         result = controller.connect("udpin:0.0.0.0:14560")
         
         self.assertFalse(result)
-        self.assertFalse(controller._connected)
+        self.assertFalse(controller.connected)
     
     @patch('gui.models.drone_controller.Drone')
     def test_connect_exception(self, mock_drone_class):
@@ -73,27 +76,28 @@ class TestDroneController(unittest.TestCase):
     def test_disconnect(self, mock_drone_class):
         """Test disconnection."""
         mock_drone = Mock()
+        mock_drone.is_connected.side_effect = [True, False]
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
+        self.assertTrue(controller.connected)
         result = controller.disconnect()
         
         self.assertTrue(result)
-        self.assertFalse(controller._connected)
+        self.assertFalse(controller.connected)
         mock_drone.shutdown.assert_called_once()
     
     @patch('gui.models.drone_controller.Drone')
     def test_arm_when_connected(self, mock_drone_class):
         """Test arming when connected."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.control = Mock()
         mock_drone.control.arm.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         result = controller.arm()
         
@@ -104,10 +108,10 @@ class TestDroneController(unittest.TestCase):
     def test_arm_when_not_connected(self, mock_drone_class):
         """Test arming when not connected."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = False
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = False
         
         with self.assertRaises(Exception) as context:
             controller.arm()
@@ -118,12 +122,12 @@ class TestDroneController(unittest.TestCase):
     def test_disarm(self, mock_drone_class):
         """Test disarming."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.control = Mock()
         mock_drone.control.disarm.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         result = controller.disarm()
         
@@ -134,12 +138,12 @@ class TestDroneController(unittest.TestCase):
     def test_takeoff(self, mock_drone_class):
         """Test takeoff."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.control = Mock()
         mock_drone.control.takeoff.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         result = controller.takeoff(10.0)
         
@@ -150,12 +154,12 @@ class TestDroneController(unittest.TestCase):
     def test_land(self, mock_drone_class):
         """Test landing."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.control = Mock()
         mock_drone.control.land.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         result = controller.land()
         
@@ -166,12 +170,12 @@ class TestDroneController(unittest.TestCase):
     def test_set_mode(self, mock_drone_class):
         """Test setting flight mode."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.control = Mock()
         mock_drone.control.set_mode.return_value = True
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         result = controller.set_mode("GUIDED")
         
@@ -211,6 +215,7 @@ class TestDroneController(unittest.TestCase):
     def test_get_status(self, mock_drone_class):
         """Test getting drone status."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = True
         mock_drone.connection = Mock()
         mock_drone.connection.connection_string = "udpin:0.0.0.0:14560"
         mock_drone.control = Mock()
@@ -220,7 +225,6 @@ class TestDroneController(unittest.TestCase):
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = True
         
         status = controller.get_status()
         
@@ -234,13 +238,13 @@ class TestDroneController(unittest.TestCase):
     def test_get_status_not_connected(self, mock_drone_class):
         """Test getting status when not connected."""
         mock_drone = Mock()
+        mock_drone.is_connected.return_value = False
         mock_drone.connection = Mock()
         mock_drone.connection.connection_string = None
         mock_drone._initialized = False
         mock_drone_class.return_value = mock_drone
         
         controller = DroneController()
-        controller._connected = False
         
         status = controller.get_status()
         

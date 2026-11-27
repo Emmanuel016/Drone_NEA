@@ -171,20 +171,17 @@ class Connection:
             self._connected = True
             elapsed = time.time() - start
             logger.info(
-                "Heartbeat received "
-                f"(System={self.master.target_system}, "
-                f"Component={self.master.target_component})",
-                f"Source System: {Heartbeat.get_srcSystem()}",
-                f"Source Component: {Heartbeat.get_srcComponent()}",
-                f"Autopilot: {Heartbeat.autopilot}",
-                f"Vehicle Type: {Heartbeat.type}",
+                f"Heartbeat received (System={self.master.target_system}, "
+                f"Component={self.master.target_component}, "
+                f"Source System: {Heartbeat.get_srcSystem()}, "
+                f"Source Component: {Heartbeat.get_srcComponent()}, "
+                f"Autopilot: {Heartbeat.autopilot}, "
+                f"Vehicle Type: {Heartbeat.type})"
             )
             if config.logging.ENABLE_DEBUG:
                 logger.info(f"Heartbeat received after {elapsed:.2f} seconds.")
                 if elapsed > timeout:
                     logger.warning(f"Heartbeat took longer than expected ({timeout}s).")
-
-            logger.info(f"Autopilot: {Heartbeat.autopilot}, Vehicle Type: {Heartbeat.type}")
 
             return Heartbeat
         except Exception as error:
