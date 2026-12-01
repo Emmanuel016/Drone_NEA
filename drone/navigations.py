@@ -340,7 +340,7 @@ class Navigation:
             self.mission_running = False
         self.current_waypoint = None
         logger.info("Mission completed successfully!")
-        return True
+        return True        
     
     def fly_rectangle_pattern(self, center_lat: float, center_lon: float, 
                               altitude: float, width: float, length: float,
@@ -396,7 +396,7 @@ class Navigation:
         if result:
             self.clear_waypoints()
         return result
-    
+        
     def fly_circular_pattern(self, center_lat: float, center_lon: float,
                              altitude: float, radius: float, 
                              num_points: int = 8) -> bool:
