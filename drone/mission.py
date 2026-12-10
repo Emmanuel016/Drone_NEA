@@ -7,6 +7,8 @@ flight operations.
 import csv
 import json
 import logging
+import math
+import re
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 from datetime import datetime
@@ -31,113 +33,108 @@ class MissionPlanner:
         self.mission_dir = config.logging.MISSION_DIR
         self.mission_dir.mkdir(exist_ok=True)
         self.current_mission_file: Optional[Path] = None
+
+    def _mission_path(self, filename: str, suffix: str = ".json") -> Optional[Path]:
+        """Resolve a mission filename safely inside the mission directory."""
+        if not isinstance(filename, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", filename):
+            logger.error("Invalid mission filename")
+            return None
+        base = self.mission_dir.resolve()
+        candidate = (base / f"{filename}{suffix}").resolve()
+        if candidate.parent != base:
+            logger.error("Mission path resolved outside mission directory")
+            return None
+        return candidate
+
+    def _validate_waypoints(self, waypoints: List[Waypoint]) -> Dict[str, Any]:
+        """Validate a candidate waypoint collection without mutating live state."""
+        errors, warnings = [], []
+        maximum = config.navigation.MAX_WAYPOINTS_PER_MISSION
+        if not waypoints:
+            errors.append("No waypoints in mission")
+        if len(waypoints) > maximum:
+            errors.append(f"Mission exceeds maximum waypoint count ({maximum})")
+        valid_actions = {"none", "photo", "video_start", "video_stop"}
+        for i, wp in enumerate(waypoints):
+            values = {
+                "latitude": wp.latitude, "longitude": wp.longitude,
+                "altitude": wp.altitude, "hold time": wp.hold_time,
+                "acceptance radius": wp.acceptance_radius, "camera delay": wp.camera_delay
+            }
+            numeric_ok = True
+            for field, value in values.items():
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                    errors.append(f"Waypoint {i+1}: {field} must be a finite number")
+                    numeric_ok = False
+            if not numeric_ok:
+                continue
+            if not config.flight.MIN_LATITUDE <= wp.latitude <= config.flight.MAX_LATITUDE:
+                errors.append(f"Waypoint {i+1}: Invalid latitude {wp.latitude}")
+            if not config.flight.MIN_LONGITUDE <= wp.longitude <= config.flight.MAX_LONGITUDE:
+                errors.append(f"Waypoint {i+1}: Invalid longitude {wp.longitude}")
+            if wp.altitude < 0 or wp.altitude > config.flight.MAX_ALTITUDE:
+                errors.append(f"Waypoint {i+1}: Altitude outside permitted data range")
+            if wp.hold_time < 0:
+                errors.append(f"Waypoint {i+1}: Negative hold time")
+            if wp.acceptance_radius <= 0:
+                errors.append(f"Waypoint {i+1}: Invalid acceptance radius")
+            if not isinstance(wp.camera_action, str) or wp.camera_action not in valid_actions:
+                errors.append(f"Waypoint {i+1}: Invalid camera action")
+            if wp.camera_delay < 0:
+                errors.append(f"Waypoint {i+1}: Negative camera delay")
+        if not errors:
+            for i in range(len(waypoints) - 1):
+                distance = self.navigation.calculate_distance(waypoints[i], waypoints[i + 1])
+                if not math.isfinite(distance):
+                    errors.append(f"Waypoints {i+1} and {i+2}: Invalid distance")
+                elif distance < 2:
+                    errors.append(f"Waypoints {i+1} and {i+2} are too close ({distance:.1f}m)")
+        return {"valid": not errors, "errors": errors, "warning": warnings, "waypoint_count": len(waypoints)}
     
     def create_mission_from_dict(self, mission_data: Dict[str, Any]) -> bool:
-        """
-        Create a mission from a dictionary.
-        Parameters:
-            mission_data: Dict - Mission data containing waypoints and metadata
-        Returns:
-            bool - True if mission created successfully, False otherwise
-        """
+        """Validate a complete candidate mission before replacing current waypoints."""
         try:
-            # Clear existing waypoints
-            self.navigation.clear_waypoints()
-            # Validate mission data structure
-            if 'waypoints' not in mission_data:
-                logger.error("Mission data missing 'waypoints' key")
+            if not isinstance(mission_data, dict) or not isinstance(mission_data.get("waypoints"), list):
+                logger.error("Mission data must contain a waypoint list")
                 return False
+            candidate = [Waypoint.from_dict(item) for item in mission_data["waypoints"]]
+            result = self._validate_waypoints(candidate)
+            if not result["valid"]:
+                logger.warning("Mission creation rejected: %s", result["errors"])
+                return False
+            self.navigation.waypoints[:] = candidate
+            logger.info("Mission created with %s waypoints", len(candidate))
+            return True
+        except (KeyError, TypeError, ValueError) as exc:
+            logger.error("Invalid mission data format: %s", exc)
+            return False
 
-            # Add waypoints from mission data
-            for wp_data in mission_data["waypoints"]:
-                wp = Waypoint.from_dict(wp_data)
-                self.navigation.waypoints.append(wp)
-    
-            
-            logger.info(f"Mission created with {len(mission_data['waypoints'])} waypoints")
-            return True
-            
-        except (KeyError, TypeError) as e:
-            logger.error(f"Invalid mission data format: {e}")
-            return False
-    
     def load_mission(self, filename: str) -> bool:
-        """
-        Load a mission from a JSON file.
-        Parameters: filename: str - Name of the mission file (without extension)
-        Returns: bool - True if mission loaded successfully, False otherwise
-        """
-        # Input validation - sanitize filename
-        if not filename or not isinstance(filename, str):
-            logger.error("Invalid filename provided")
+        """Load and validate a mission transactionally; preserve current state on failure."""
+        mission_file = self._mission_path(filename)
+        if mission_file is None or not mission_file.is_file():
+            logger.error("Mission file not found or invalid")
             return False
-        
-        # Prevent path traversal
-        if '..' in filename or '/' in filename or '\\' in filename:
-            logger.error(f"Invalid filename (path traversal attempt): {filename}")
-            return False
-        
-        # Ensure filename only contains safe characters
-        import re
-        if not re.match(r'^[a-zA-Z0-9_-]+$', filename):
-            logger.error(f"Invalid filename format: {filename}")
-            return False
-        
-        mission_file = self.mission_dir / f"{filename}.json"
-        
-        # Ensure resolved path is within mission directory
-        mission_file = mission_file.resolve()
-        mission_dir_resolved = self.mission_dir.resolve()
-        if not str(mission_file).startswith(str(mission_dir_resolved)):
-            logger.error(f"Invalid file path (outside mission directory): {mission_file}")
-            return False
-        
-        if not mission_file.exists():
-            logger.error(f"Mission file not found: {mission_file}")
-            return False
-        
         try:
-            with open(mission_file, 'r') as f:
-                mission_data = json.load(f)
-            # Validate JSON structure
-            if 'waypoints' not in mission_data:
-                logger.error("Mission file missing 'waypoints' key")
+            with mission_file.open("r", encoding="utf-8") as file:
+                data = json.load(file)
+            if not isinstance(data, dict) or not isinstance(data.get("waypoints"), list):
+                logger.error("Mission file must contain a waypoint list")
                 return False
-            
-            if not isinstance(mission_data['waypoints'], list):
-                logger.error("Mission file 'waypoints' must be a list")
-                return False
-            
-            new_waypoints = []
-            for wp_data in mission_data["waypoints"]:
-                try:
-                    wp = Waypoint.from_dict(wp_data)
-                    new_waypoints.append(wp)
-                except (KeyError, TypeError) as e:
-                    logger.error(f"Invalid waypoint data: {e}")
-                    return False
-            
-            self.navigation.clear_waypoints()
-            self.navigation.waypoints.extend(new_waypoints)
-            
+            candidate = [Waypoint.from_dict(item) for item in data["waypoints"]]
             if config.mission.VALIDATE_ON_LOAD:
-                validation_result = self.validate_mission()
-                if not validation_result['valid']:
-                    logger.warning(f'Mission validation failed on load: {validation_result["errors"]}')
-                    self.navigation.clear_waypoints()
+                result = self._validate_waypoints(candidate)
+                if not result["valid"]:
+                    logger.warning("Mission validation failed: %s", result["errors"])
                     return False
-            
+            self.navigation.waypoints[:] = candidate
             self.current_mission_file = mission_file
-            logger.info(f"Mission loaded from: {mission_file} with {len(new_waypoints)} waypoints")
+            logger.info("Mission loaded from %s with %s waypoints", mission_file, len(candidate))
             return True
-            
-        except json.JSONDecodeError as e:
-            logger.error(f"Invalid JSON in mission file: {e}")
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError, OSError) as exc:
+            logger.error("Error loading mission: %s", exc)
             return False
-        except Exception as e:
-            logger.error(f"Error loading mission: {e}")
-            return False
-    
+
     def save_mission(self, filename: str, metadata: Optional[Dict[str, Any]] = None) -> bool:
         """
         Save the current mission to a JSON file.
@@ -150,7 +147,9 @@ class MissionPlanner:
         if not self.navigation.waypoints:
             logger.warning("No waypoints to save")
             return False
-        mission_file = self.mission_dir / f"{filename}.json"
+        mission_file = self._mission_path(filename)
+        if mission_file is None:
+            return False
         try:
             # Convert waypoints to dictionary format
             waypoints_data = []
@@ -168,7 +167,7 @@ class MissionPlanner:
             if metadata:
                 mission_data['metadata'] = metadata
             if config.mission.VALIDATE_ON_SAVE:
-                validation_result = self.validate_mission()
+                validation_result = self._validate_waypoints(self.navigation.waypoints)
                 if not validation_result['valid']:
                     logger.warning(f"Mission has validation issues: {validation_result['errors']}")
                     return False
@@ -201,8 +200,8 @@ class MissionPlanner:
         Returns:
             bool - True if mission deleted successfully, False otherwise
         """
-        mission_file = self.mission_dir / f"{filename}.json"
-        if not mission_file.exists():
+        mission_file = self._mission_path(filename)
+        if mission_file is None or not mission_file.exists():
             logger.error(f"Mission file not found: {mission_file}")
             return False
         
@@ -219,64 +218,8 @@ class MissionPlanner:
             return False
     
     def validate_mission(self) -> Dict[str, Any]:
-        """
-        Validate the current mission configuration.
-        Returns:
-            Dict - Validation results containing 'valid' (bool) and 'errors' (List[str])
-        """
-        errors = []
-        warning = []
-
-        # Check if waypoints exist
-        if not self.navigation.waypoints:
-            errors.append("No waypoints in mission")
-        
-        # Validate each waypoint
-        for i, waypoint in enumerate(self.navigation.waypoints):
-            # Check latitude range
-            if not config.flight.MIN_LATITUDE <= waypoint.latitude <= config.flight.MAX_LATITUDE:
-                errors.append(f"Waypoint {i+1}: Invalid latitude {waypoint.latitude}")
-            
-            # Check longitude range
-            if not config.flight.MIN_LONGITUDE <= waypoint.longitude <= config.flight.MAX_LONGITUDE:
-                errors.append(f"Waypoint {i+1}: Invalid longitude {waypoint.longitude}")
-            
-            # Check altitude range (assuming reasonable limits)
-            if waypoint.altitude < 0 or waypoint.altitude > config.flight.MAX_ALTITUDE:
-                warning.append(f"Waypoint {i+1}: Invalid altitude {waypoint.altitude}")
-            
-            # Check hold time
-            if waypoint.hold_time < 0:
-                errors.append(f"Waypoint {i+1}: Negative hold time")
-            
-            # Check acceptance radius
-            if waypoint.acceptance_radius <= 0:
-                errors.append(f"Waypoint {i+1}: Invalid acceptance radius")
-            
-            # Check camera action
-            valid_camera_actions = ["none", "photo", "video_start", "video_stop"]
-            if waypoint.camera_action not in valid_camera_actions:
-                errors.append(f"Waypoint {i+1}: Invalid camera action '{waypoint.camera_action}'")
-            
-            # Check camera delay
-            if waypoint.camera_delay < 0:
-                errors.append(f"Waypoint {i+1}: Negative camera delay")
-        
-        # Check for consecutive waypoints that are too close
-        for i in range(len(self.navigation.waypoints) - 1):
-            wp1 = self.navigation.waypoints[i]
-            wp2 = self.navigation.waypoints[i + 1]
-            distance = self.navigation.calculate_distance(wp1,wp2)
-            
-            if distance < 2:  # Less than 2 meters between waypoints
-                errors.append(f"Waypoints {i+1} and {i+2} are too close ({distance:.1f}m)")
-        
-        return {
-            'valid': len(errors) == 0,
-            'errors': errors,
-            'warning': warning,
-            'waypoint_count': len(self.navigation.waypoints)
-        }
+        """Validate the currently selected mission without changing it."""
+        return self._validate_waypoints(self.navigation.waypoints)
     
     def get_mission_summary(self) -> Dict[str, Any]:
         """
@@ -328,7 +271,9 @@ class MissionPlanner:
             bool - True if export successful, False otherwise
         """
         
-        csv_file = self.mission_dir / f"{filename}.csv"
+        csv_file = self._mission_path(filename, suffix=".csv")
+        if csv_file is None:
+            return False
         
         if not self.navigation.waypoints:
             logger.warning("No waypoints to export")

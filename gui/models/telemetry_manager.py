@@ -52,10 +52,6 @@ class TelemetryManager:
                            f"stale={telemetry_data['stale']}, battery={telemetry_data.get('battery')}")
                 self.socketio.emit('telemetry_update', telemetry_data)
 
-                # Update failsafe heartbeat timestamp when receiving fresh telemetry
-                if telemetry_data['connected'] and not telemetry_data['stale']:
-                    if hasattr(self.drone, 'failsafe') and self.drone.failsafe:
-                        self.drone.failsafe.update_heartbeat()
             except Exception as e:
                 logger.error(f"Telemetry update error: {e}")
 
@@ -63,86 +59,74 @@ class TelemetryManager:
         logger.info("TelemetryManager loop ended")
     
     def _get_telemetry_snapshot(self):
-        """
-        Build a single telemetry snapshot from cached messages.
-        Reads latest cached messages once per update to avoid repeated requests.
-        Tracks heartbeat timestamp to detect stale telemetry.
-        """
+        """Build a snapshot that distinguishes unavailable and stale values."""
         is_connected = self.drone.is_connected()
         telemetry_data = {
             'connected': is_connected,
-            'stale': False,
-            'position': {'latitude': 0.0, 'longitude': 0.0, 'altitude': 0.0},
-            'attitude': {'roll': 0.0, 'pitch': 0.0, 'yaw': 0.0},
-            'battery': 0.0,
-            'speed': 0.0,
-            'gps': {'satellites': 0, 'fix_type': 0},
-            'armed': False,
+            'stale': True,
+            'position': {'latitude': None, 'longitude': None, 'altitude': None},
+            'attitude': {'roll': None, 'pitch': None, 'yaw': None},
+            'battery': None,
+            'speed': None,
+            'gps': {'satellites': None, 'fix_type': None},
+            'armed': None,
             'mode': 'Unknown',
-            'last_heartbeat_age': None
+            'last_heartbeat_age': None,
+            'field_status': {}
         }
-
-        if not is_connected or not hasattr(self.drone, 'message_receiver') or not self.drone.message_receiver:
+        if not is_connected or not getattr(self.drone, 'message_receiver', None):
             return telemetry_data
 
         try:
             receiver = self.drone.message_receiver
-            current_time = time.monotonic()
+            now = time.monotonic()
+            timestamps = receiver.get_all_message_timestamps()
+            cached = receiver.get_all_cached_messages()
 
-            # Get heartbeat timestamp first to determine staleness
-            heartbeat_timestamp = receiver.get_message_timestamp('HEARTBEAT')
-            if heartbeat_timestamp:
-                telemetry_data['last_heartbeat_age'] = current_time - heartbeat_timestamp
-                telemetry_data['stale'] = telemetry_data['last_heartbeat_age'] > self.heartbeat_timeout
+            def fresh_message(message_type):
+                stamp = timestamps.get(message_type)
+                age = None if stamp is None else max(0.0, now - stamp)
+                fresh = age is not None and age <= self.heartbeat_timeout
+                telemetry_data['field_status'][message_type] = {
+                    'available': message_type in cached,
+                    'age_seconds': age,
+                    'fresh': fresh
+                }
+                return cached.get(message_type) if fresh else None
 
-            # Build snapshot from cached messages (single read per message type)
-            cached_messages = receiver.get_all_cached_messages()
+            hb_age = None if timestamps.get('HEARTBEAT') is None else max(0.0, now - timestamps['HEARTBEAT'])
+            telemetry_data['last_heartbeat_age'] = hb_age
+            telemetry_data['stale'] = hb_age is None or hb_age > self.heartbeat_timeout
 
-            # Position from GLOBAL_POSITION_INT
-            pos_msg = cached_messages.get('GLOBAL_POSITION_INT')
-            if pos_msg:
+            pos = fresh_message('GLOBAL_POSITION_INT')
+            if pos:
                 telemetry_data['position'] = {
-                    'latitude': pos_msg.lat / 1e7,
-                    'longitude': pos_msg.lon / 1e7,
-                    'altitude': pos_msg.relative_alt / 1000
+                    'latitude': pos.lat / 1e7,
+                    'longitude': pos.lon / 1e7,
+                    'altitude': pos.relative_alt / 1000
                 }
+                vx, vy, vz = pos.vx / 100, pos.vy / 100, pos.vz / 100
+                telemetry_data['speed'] = (vx * vx + vy * vy + vz * vz) ** 0.5
 
-            # Attitude from ATTITUDE
-            att_msg = cached_messages.get('ATTITUDE')
-            if att_msg:
-                telemetry_data['attitude'] = {
-                    'roll': att_msg.roll,
-                    'pitch': att_msg.pitch,
-                    'yaw': att_msg.yaw
-                }
+            att = fresh_message('ATTITUDE')
+            if att:
+                telemetry_data['attitude'] = {'roll': att.roll, 'pitch': att.pitch, 'yaw': att.yaw}
 
-            # Battery from SYS_STATUS
-            batt_msg = cached_messages.get('SYS_STATUS')
-            if batt_msg:
-                telemetry_data['battery'] = batt_msg.battery_remaining if batt_msg.battery_remaining >= 0 else 0
+            battery = fresh_message('SYS_STATUS')
+            if battery and getattr(battery, 'battery_remaining', -1) >= 0:
+                telemetry_data['battery'] = battery.battery_remaining
 
-            # Speed from GLOBAL_POSITION_INT
-            if pos_msg:
-                v_forward = pos_msg.vx / 100
-                v_right = pos_msg.vy / 100
-                v_up = pos_msg.vz / 100
-                telemetry_data['speed'] = (v_forward**2 + v_right**2 + v_up**2)**0.5
-
-            # GPS from GPS_RAW_INT
-            gps_msg = cached_messages.get('GPS_RAW_INT')
-            if gps_msg:
+            gps = fresh_message('GPS_RAW_INT')
+            if gps:
                 telemetry_data['gps'] = {
-                    'satellites': gps_msg.satellites_visible,
-                    'fix_type': gps_msg.fix_type
+                    'satellites': gps.satellites_visible,
+                    'fix_type': gps.fix_type
                 }
 
-            # Armed status from master
-            telemetry_data['armed'] = self.drone.telemetry.is_armed() if hasattr(self.drone, 'telemetry') else False
-
-            # Flight mode from master
-            telemetry_data['mode'] = self.drone.telemetry.get_flight_mode() if hasattr(self.drone, 'telemetry') else 'Unknown'
-
+            # Vehicle state is shown only when a recent heartbeat exists.
+            if not telemetry_data['stale'] and hasattr(self.drone, 'telemetry'):
+                telemetry_data['armed'] = self.drone.telemetry.is_armed()
+                telemetry_data['mode'] = self.drone.telemetry.get_flight_mode() or 'Unknown'
         except Exception as e:
             logger.error(f"Error building telemetry snapshot: {e}")
-
         return telemetry_data

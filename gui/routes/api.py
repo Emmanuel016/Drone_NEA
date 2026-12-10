@@ -4,6 +4,8 @@ Provides REST endpoints for drone control, telemetry, and mission management.
 """
 
 from flask import Blueprint, request, jsonify, send_file, current_app
+from drone import telemetry
+import drone
 from drone.config import config
 from drone.exceptions import DroneNEAError
 from pathlib import Path
@@ -502,6 +504,15 @@ def trigger_failsafe():
     except Exception as e:
         return handle_error(e)
 
+@api_bp.route('api/failsafe/emergency', methods=['GET'])
+@require_auth
+@rate_limit
+def log_emergency():
+    """Log an emergency condition to GUI"""
+    from flask import current_app
+    telemetry = drone
+
+   
 
 # Camera photo endpoints
 @api_bp.route('/api/camera/photos')

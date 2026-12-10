@@ -1,8 +1,7 @@
 """
 failsafe.py
-Failsafe monitoring and response system for autonomous drone operations.
-Provides hybrid monitoring with background thread for critical issues and
-on-demand checks for non-critical safety parameters.
+Failsafe status monitoring for the DroneNEA educational simulation.
+Reports monitoring conditions without issuing vehicle-control commands.
 Author: Emmanuel Ugwu
 Project: DroneNEA
 """
@@ -26,8 +25,8 @@ class FailsafeLevel(Enum):
     """Failsafe severity levels."""
     WARNING = "WARNING"        # Log only, continue mission
     CAUTION = "CAUTION"        # Pause mission, alert user
-    CRITICAL = "CRITICAL"      # Abort mission, land
-    EMERGENCY = "EMERGENCY"    # Immediate RTL or emergency land
+    CRITICAL = "CRITICAL"      # Critical condition reported
+    EMERGENCY = "EMERGENCY"    # Emergency condition reported
 
 class Failsafe:
     """
@@ -45,11 +44,8 @@ class Failsafe:
         - Altitude limits
         - Manual trigger via check_all()
     
-    Response Actions:
-        - WARNING: Log only
-        - CAUTION: Pause mission, alert user
-        - CRITICAL: Abort mission, land
-        - EMERGENCY: Immediate RTL or emergency land
+    This implementation is monitoring-only: it records severity and reason
+    for display/analysis and does not command vehicle movement.
     """
     
     def __init__(self, connection: Connection, control: Control, telemetry: Telemetry, message_receiver: MessageReceiver = None):
@@ -152,13 +148,9 @@ class Failsafe:
             logger.warning("Monitoring already active")
             return
         
-        # If using message receiver, monitoring is event-driven
-        if self.message_receiver:
-            self._monitoring_active = True
-            logger.info("Event-driven failsafe monitoring started via message receiver")
-            return
-        
-        # Fallback to polling mode for backward compatibility
+        # Use a periodic monitor in both receiver and legacy modes. A heartbeat
+        # callback can update the timestamp, but cannot detect a heartbeat that
+        # never arrives; periodic checking is required for that case.
         self._monitoring_active = True
         self._stop_event.clear()
         self._monitor_thread = threading.Thread(
@@ -199,7 +191,11 @@ class Failsafe:
                 # Monitor link/heartbeat
                 link_status = self._check_link()
                 
-                if link_status:
+                if link_status and not (
+                    self._current_failsafe_level == link_status[0]
+                    and self._failsafe_reason
+                    and self._failsafe_reason.startswith("Heartbeat timeout:")
+                ):
                     self._handle_failsafe(*link_status)
                 
             except Exception as e:
@@ -342,7 +338,7 @@ class Failsafe:
     
     def _handle_failsafe(self, level: FailsafeLevel, reason: str):
         """
-        Handle failsafe event based on severity level.
+        Record a monitoring event without initiating vehicle actions.
         Parameters:
             level: FailsafeLevel - Severity of failsafe
             reason: str - Description of failsafe reason
@@ -353,38 +349,11 @@ class Failsafe:
         
         logger.warning(f"Failsafe triggered: {level.value} - {reason}")
         
-        if not config.failsafe.AUTO_RESPONSE_ENABLED:
-            logger.info("Auto-response disabled, failsafe logged only")
-            return
-        
-        # Execute response based on level
-        if level == FailsafeLevel.WARNING:
-            # Log only, continue mission
-            pass
-            
-        elif level == FailsafeLevel.CAUTION:
-            # Pause mission, alert user
-            logger.critical("CAUTION: Pausing mission")
-            if self._on_caution:
-                self._on_caution(reason)
-            
-        elif level == FailsafeLevel.CRITICAL:
-            # Abort mission, land
-            logger.critical("CRITICAL: Aborting mission and landing")
-            if self._on_critical:
-                self._on_critical(reason)
-            if config.failsafe.RTL_ON_CRITICAL:
-                self.control.rtl()
-                self.control.land()
-            
-        elif level == FailsafeLevel.EMERGENCY:
-            # Immediate RTL or emergency land
-            logger.critical("EMERGENCY: Immediate response required")
-            if self._on_emergency:
-                self._on_emergency(reason)
-            if config.failsafe.EMERGENCY_LAND_ON_EMERGENCY:
-                self.control.emergency_land(reason)
-    
+        # This NEA application is a simulation/monitoring interface. Failsafe
+        # events are recorded for display and analysis only; this class does
+        # not issue vehicle-control commands or invoke action callbacks.
+        logger.info("Failsafe event recorded (monitoring-only mode)")
+
     def trigger_failsafe(self, level: FailsafeLevel, reason: str):
         """
         Manually trigger a failsafe event.
@@ -406,7 +375,8 @@ class Failsafe:
             "current_reason": self._failsafe_reason,
             "failsafe_count": self._failsafe_count,
             "last_heartbeat": self._last_heartbeat_time,
-            "auto_response_enabled": config.failsafe.AUTO_RESPONSE_ENABLED
+            "auto_response_enabled": False,
+            "response_mode": "monitoring_only"
         }
     
     def reset_failsafe(self):

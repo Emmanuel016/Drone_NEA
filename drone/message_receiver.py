@@ -65,6 +65,7 @@ class MessageReceiver:
         self._receiver_running = False
         self._receiver_thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
+        self._lifecycle_lock = threading.RLock()
 
         # Statistics
         self._message_count = 0
@@ -182,53 +183,54 @@ class MessageReceiver:
         return msg, timestamp
     
     def start(self):
-        """Start the message receiver thread."""
-        if self._receiver_running:
-            logger.warning("Message receiver already running")
-            return
-        
-        self._check_connection()
-        self._receiver_running = True
-        self._stop_event.clear()
-        self._receiver_thread = threading.Thread(
-            target=self._receiver_loop,
-            daemon=True,
-            name="MessageReceiver"
-        )
-        self._receiver_thread.start()
-        logger.info("Message receiver started")
-    
+        """Start the message receiver thread if it is not already alive."""
+        with self._lifecycle_lock:
+            if self._receiver_thread and self._receiver_thread.is_alive():
+                logger.warning("Message receiver already running")
+                return
+            self._check_connection()
+            self._stop_event.clear()
+            self._receiver_running = True
+            self._receiver_thread = threading.Thread(
+                target=self._receiver_loop,
+                daemon=True,
+                name="MessageReceiver"
+            )
+            self._receiver_thread.start()
+            logger.info("Message receiver started")
+
     def stop(self):
-        """Stop the message receiver thread."""
-        if not self._receiver_running:
-            logger.warning("Message receiver not running")
-            return
-        
-        self._receiver_running = False
-        self._stop_event.set()
-        
-        if self._receiver_thread:
-            self._receiver_thread.join(timeout=5)
-            if self._receiver_thread.is_alive():
+        """Request shutdown and join the receiver thread when possible."""
+        with self._lifecycle_lock:
+            thread = self._receiver_thread
+            self._receiver_running = False
+            self._stop_event.set()
+        if thread and thread is not threading.current_thread():
+            thread.join(timeout=5)
+            if thread.is_alive():
                 logger.warning("Message receiver did not stop gracefully")
             else:
                 logger.info("Message receiver stopped gracefully")
-    
+        elif not thread:
+            logger.info("Message receiver was not running")
+
     def _receiver_loop(self):
-        """Main message receiver loop."""
+        """Receive messages until stopped or the connection is lost."""
         logger.info("Message receiver loop started")
-        
-        while not self._stop_event.is_set() and self.connection.is_connected():
-            try:
-                # Receive any message with timeout
-                msg = self.master.recv_match(timeout=1.0)
-                if msg:
-                    self._process_message(msg)
-            except Exception as e:
-                logger.error(f"Error in message receiver loop: {e}")
-                time.sleep(0.1)
-        logger.info("Message receiver loop ended")
-    
+        try:
+            while not self._stop_event.is_set() and self.connection.is_connected():
+                try:
+                    msg = self.master.recv_match(timeout=1.0)
+                    if msg:
+                        self._process_message(msg)
+                except Exception as e:
+                    logger.error(f"Error in message receiver loop: {e}")
+                    self._stop_event.wait(0.1)
+        finally:
+            with self._lifecycle_lock:
+                self._receiver_running = False
+            logger.info("Message receiver loop ended")
+
     def _process_message(self, msg):
         """
         Process a received message and distribute to subscribers.
@@ -280,7 +282,7 @@ class MessageReceiver:
         with self._cache_lock:
             cached_types = list(self._message_cache.keys())
         return {
-            "running": self._receiver_running,
+            "running": self.is_running(),
             "message_count": message_count,
             "subscriber_count": subscriber_count,
             "subscribed_message_types": message_types,
@@ -288,8 +290,9 @@ class MessageReceiver:
         }
     
     def is_running(self) -> bool:
-        """Check if the receiver is running."""
-        return self._receiver_running
+        """Return whether the receiver thread is currently alive."""
+        thread = self._receiver_thread
+        return bool(self._receiver_running and thread and thread.is_alive())
     
     def __repr__(self) -> str:
         return (f"MessageReceiver("

@@ -112,7 +112,7 @@ class Drone:
         if self._initialized:
             logger.warning("Drone already initialized")
             return True
-        
+            
         try:
             logger.info("Starting drone system...")
             
