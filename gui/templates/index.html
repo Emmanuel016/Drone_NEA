@@ -560,7 +560,7 @@
                     showAlert('This server requires an authenticated session. Do not place an API key in browser code.', 'error');
                     return false;
                 }
-                showAlert(data.message || 'Request completed', data.success ? 'success' : 'error');
+                showAlert(data.message || 'Something went wrong', data.success ? 'success' : 'error');
                 return data.success;
             } catch (error) {
                 showAlert(`Request failed: ${error.message}`, 'error');

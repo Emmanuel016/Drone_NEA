@@ -68,6 +68,14 @@ class DroneController:
     
     def start_mission(self):
         if not self.connected: raise Exception("Drone not connected")
+        if self.drone.navigation.mission_running:
+            raise Exception("Mission is already running")
+        if self.drone.telemetry.get_altitude() < 1.0:
+            print('The drone is still on ground...')
+            print(f"Taking off to {config.flight.DEFAULT_TAKEOFF_ALTITUDE} meters")
+            self.drone.control.takeoff(config.flight.DEFAULT_TAKEOFF_ALTITUDE)
+        if self.drone.telemetry.get_attitude() is None:
+            raise Exception("Drone attitude data not available")
         return self.drone.navigation.execute_mission()
     
     def get_status(self):

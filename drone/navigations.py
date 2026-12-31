@@ -320,6 +320,18 @@ class Navigation:
         try:
             self._check_connection()
             logger.info(f"Starting mission with {len(self.waypoints)} waypoints")
+
+            if self.telemetry.get_altitude() < 1.0:
+               altitude = self.waypoints[0].altitude
+               if not self.control.takeoff(altitude):
+                 logger.error("Failed to take off")
+                 self.mission_running = False
+                 return False
+
+            elif self.telemetry.get_altitude() is None:
+               logger.error("Altitude not available")
+               self.mission_running = False
+               return False
         
             self.current_waypoint_index = 0
             for i, waypoint in enumerate(self.waypoints):

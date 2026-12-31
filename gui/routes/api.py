@@ -354,7 +354,6 @@ def start_mission():
     drone_controller = current_app.drone_controller
     
     try:
-        #return jsonify({'success': True, 'message': 'Mission execution started'})
         success = drone_controller.start_mission()
         return jsonify({'success': success, 'message': 'Mission Executed Successfully' if success else 'Mission failed'})
     except Exception as e:
@@ -503,16 +502,6 @@ def trigger_failsafe():
         return jsonify({'success': True, 'message': f'Failsafe {level} triggered: {reason}'})
     except Exception as e:
         return handle_error(e)
-
-@api_bp.route('/api/failsafe/emergency', methods=['GET'])
-@require_auth
-@rate_limit
-def log_emergency():
-    """Log an emergency condition to GUI"""
-    from flask import current_app
-    telemetry = drone
-
-   
 
 # Camera photo endpoints
 @api_bp.route('/api/camera/photos')
