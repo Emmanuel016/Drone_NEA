@@ -504,7 +504,7 @@ def trigger_failsafe():
     except Exception as e:
         return handle_error(e)
 
-@api_bp.route('api/failsafe/emergency', methods=['GET'])
+@api_bp.route('/api/failsafe/emergency', methods=['GET'])
 @require_auth
 @rate_limit
 def log_emergency():

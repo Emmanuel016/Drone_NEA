@@ -1,8 +1,9 @@
 """
 failsafe.py
-Failsafe status monitoring for the DroneNEA educational simulation.
-Reports monitoring conditions without issuing vehicle-control commands.
-Author: Emmanuel Ugwu
+Failsafe monitoring and response system for autonomous drone operations.
+Provides hybrid monitoring with     background thread for critical issues and
+on-demand checks for non-critical safety parameters.
+Author: Emmanuel Ugwu  
 Project: DroneNEA
 """
 
@@ -25,8 +26,8 @@ class FailsafeLevel(Enum):
     """Failsafe severity levels."""
     WARNING = "WARNING"        # Log only, continue mission
     CAUTION = "CAUTION"        # Pause mission, alert user
-    CRITICAL = "CRITICAL"      # Critical condition reported
-    EMERGENCY = "EMERGENCY"    # Emergency condition reported
+    CRITICAL = "CRITICAL"      # Abort mission, land
+    EMERGENCY = "EMERGENCY"    # Immediate RTL or emergency land
 
 class Failsafe:
     """
@@ -44,8 +45,11 @@ class Failsafe:
         - Altitude limits
         - Manual trigger via check_all()
     
-    This implementation is monitoring-only: it records severity and reason
-    for display/analysis and does not command vehicle movement.
+    Response Actions:
+        - WARNING: Log only
+        - CAUTION: Pause mission, alert user
+        - CRITICAL: Abort mission, land
+        - EMERGENCY: Immediate RTL or emergency land
     """
     
     def __init__(self, connection: Connection, control: Control, telemetry: Telemetry, message_receiver: MessageReceiver = None):
@@ -76,9 +80,12 @@ class Failsafe:
         self._failsafe_count = 0
         
         # Callbacks for external systems
+        self._on_warning: Optional[Callable] = None
         self._on_caution: Optional[Callable] = None
         self._on_critical: Optional[Callable] = None
         self._on_emergency: Optional[Callable] = None
+        self._event_listeners: list = []
+        self._last_result: Optional[Dict[str, Any]] = None
         
         # Subscribe to critical messages if receiver is provided
         if self.message_receiver:
@@ -126,21 +133,40 @@ class Failsafe:
         if not self.connection.is_connected():
             raise DroneConnectionError("Drone is not connected.")
     
-    def set_callbacks(self, on_caution: Optional[Callable] = None,
+    def set_callbacks(self, on_warning: Optional[Callable] = None,
+                      on_caution: Optional[Callable] = None,
                       on_critical: Optional[Callable] = None,
                       on_emergency: Optional[Callable] = None):
         """
         Set callback functions for failsafe events.
         
         Parameters:
+            on_warning: Callable - Function to call on WARNING level
             on_caution: Callable - Function to call on CAUTION level
             on_critical: Callable - Function to call on CRITICAL level
             on_emergency: Callable - Function to call on EMERGENCY level
         """
+        self._on_warning = on_warning
         self._on_caution = on_caution
         self._on_critical = on_critical
         self._on_emergency = on_emergency
         logger.info("Failsafe callbacks updated")
+    
+    def subscribe_event(self, callback: Callable[[Dict[str, Any]], None]):
+        """
+        Subscribe to all failsafe events (event-driven).
+        Parameters:
+            callback: Callable - Function called with the failsafe result dict
+                                Signature: callback(result: Dict[str, Any]) -> None
+        """
+        self._event_listeners.append(callback)
+        logger.debug(f"Failsafe event listener added: {callback.__name__}")
+    
+    def unsubscribe_event(self, callback: Callable):
+        """Remove a previously registered failsafe event listener."""
+        if callback in self._event_listeners:
+            self._event_listeners.remove(callback)
+            logger.debug(f"Failsafe event listener removed: {callback.__name__}")
     
     def start_monitoring(self):
         """Start background monitoring thread for critical parameters."""
@@ -148,9 +174,13 @@ class Failsafe:
             logger.warning("Monitoring already active")
             return
         
-        # Use a periodic monitor in both receiver and legacy modes. A heartbeat
-        # callback can update the timestamp, but cannot detect a heartbeat that
-        # never arrives; periodic checking is required for that case.
+        # If using message receiver, monitoring is event-driven
+        if self.message_receiver:
+            self._monitoring_active = True
+            logger.info("Event-driven failsafe monitoring started via message receiver")
+            return
+        
+        # Fallback to polling mode for backward compatibility
         self._monitoring_active = True
         self._stop_event.clear()
         self._monitor_thread = threading.Thread(
@@ -191,11 +221,7 @@ class Failsafe:
                 # Monitor link/heartbeat
                 link_status = self._check_link()
                 
-                if link_status and not (
-                    self._current_failsafe_level == link_status[0]
-                    and self._failsafe_reason
-                    and self._failsafe_reason.startswith("Heartbeat timeout:")
-                ):
+                if link_status:
                     self._handle_failsafe(*link_status)
                 
             except Exception as e:
@@ -336,12 +362,23 @@ class Failsafe:
         }
         return results
     
-    def _handle_failsafe(self, level: FailsafeLevel, reason: str):
+    def handle_failsafe(self, level: FailsafeLevel, reason: str) -> Dict[str, Any]:
         """
-        Record a monitoring event without initiating vehicle actions.
+        Handle a failsafe event based on severity level and return a control result.
         Parameters:
             level: FailsafeLevel - Severity of failsafe
             reason: str - Description of failsafe reason
+        Returns:
+            Dict[str, Any] - Control result describing the response:
+                {
+                    "level": str,          # FailsafeLevel value
+                    "reason": str,         # Trigger reason
+                    "auto_response": bool, # Whether auto-response ran
+                    "actions": list,       # Control actions attempted
+                    "success": bool,       # Whether all actions succeeded
+                    "timestamp": float,    # time.time() of the event
+                    "count": int           # Total failsafe count
+                }
         """
         self._current_failsafe_level = level
         self._failsafe_reason = reason
@@ -349,19 +386,107 @@ class Failsafe:
         
         logger.warning(f"Failsafe triggered: {level.value} - {reason}")
         
-        # This NEA application is a simulation/monitoring interface. Failsafe
-        # events are recorded for display and analysis only; this class does
-        # not issue vehicle-control commands or invoke action callbacks.
-        logger.info("Failsafe event recorded (monitoring-only mode)")
-
-    def trigger_failsafe(self, level: FailsafeLevel, reason: str):
+        result = {
+            "level": level.value,
+            "reason": reason,
+            "auto_response": config.failsafe.AUTO_RESPONSE_ENABLED,
+            "actions": [],
+            "success": True,
+            "timestamp": time.time(),
+            "count": self._failsafe_count
+        }
+        
+        if not config.failsafe.AUTO_RESPONSE_ENABLED:
+            logger.info("Auto-response disabled, failsafe logged only")
+        else:
+            self._execute_response(level, reason, result)
+        
+        self._last_result = result
+        self._emit_event(result)
+        return result
+    
+    def _execute_response(self, level: FailsafeLevel, reason: str, result: Dict[str, Any]):
+        """
+        Execute the control response for a failsafe level.
+        Appends each attempted action to result["actions"] and sets
+        result["success"] = False if any action fails.
+        """
+        if level == FailsafeLevel.WARNING:
+            # Log only, continue mission
+            result["actions"].append({"action": "log_only", "success": True})
+            if self._on_warning:
+                self._safe_callback(self._on_warning, reason, result)
+            
+        elif level == FailsafeLevel.CAUTION:
+            # Pause mission, alert user
+            logger.critical("CAUTION: Pausing mission")
+            result["actions"].append({"action": "pause_mission", "success": True})
+            if self._on_caution:
+                self._safe_callback(self._on_caution, reason, result)
+            
+        elif level == FailsafeLevel.CRITICAL:
+            # Abort mission, land
+            logger.critical("CRITICAL: Aborting mission and landing")
+            if self._on_critical:
+                self._safe_callback(self._on_critical, reason, result)
+            if config.failsafe.RTL_ON_CRITICAL:
+                self._run_control_action(result, "rtl", self.control.rtl)
+                self._run_control_action(result, "land", self.control.land)
+            
+        elif level == FailsafeLevel.EMERGENCY:
+            # Immediate RTL or emergency land
+            logger.critical("EMERGENCY: Immediate response required")
+            if self._on_emergency:
+                self._safe_callback(self._on_emergency, reason, result)
+            if config.failsafe.EMERGENCY_LAND_ON_EMERGENCY:
+                self._run_control_action(
+                    result, "emergency_land",
+                    lambda: self.control.emergency_land(reason))
+    
+    def _run_control_action(self, result: Dict[str, Any], name: str, func: Callable):
+        """Run a control action and record its outcome in the result."""
+        try:
+            outcome = func()
+            result["actions"].append({"action": name, "success": bool(outcome)})
+            if not outcome:
+                result["success"] = False
+        except Exception as e:
+            logger.error(f"Control action '{name}' failed: {e}")
+            result["actions"].append({"action": name, "success": False, "error": str(e)})
+            result["success"] = False
+    
+    def _safe_callback(self, callback: Callable, reason: str, result: Dict[str, Any]):
+        """Invoke a failsafe callback without letting it break the handler."""
+        try:
+            callback(reason)
+            result["actions"].append({"action": callback.__name__, "success": True})
+        except Exception as e:
+            logger.error(f"Failsafe callback {callback.__name__} failed: {e}")
+            result["actions"].append({"action": callback.__name__, "success": False, "error": str(e)})
+            result["success"] = False
+    
+    def _emit_event(self, result: Dict[str, Any]):
+        """Notify all registered event listeners of a failsafe event."""
+        for listener in list(self._event_listeners):
+            try:
+                listener(result)
+            except Exception as e:
+                logger.error(f"Failsafe event listener {listener.__name__} failed: {e}")
+    
+    # Backward-compatible private alias
+    def _handle_failsafe(self, level: FailsafeLevel, reason: str) -> Dict[str, Any]:
+        return self.handle_failsafe(level, reason)
+    
+    def trigger_failsafe(self, level: FailsafeLevel, reason: str) -> Dict[str, Any]:
         """
         Manually trigger a failsafe event.
         Parameters:
             level: FailsafeLevel - Severity of failsafe
             reason: str - Description of failsafe reason
+        Returns:
+            Dict[str, Any] - Control result from handle_failsafe
         """
-        self._handle_failsafe(level, reason)
+        return self.handle_failsafe(level, reason)
     
     def get_status(self) -> Dict[str, Any]:
         """
@@ -375,8 +500,9 @@ class Failsafe:
             "current_reason": self._failsafe_reason,
             "failsafe_count": self._failsafe_count,
             "last_heartbeat": self._last_heartbeat_time,
-            "auto_response_enabled": False,
-            "response_mode": "monitoring_only"
+            "auto_response_enabled": config.failsafe.AUTO_RESPONSE_ENABLED,
+            "last_result": self._last_result,
+            "event_listeners": len(self._event_listeners)
         }
     
     def reset_failsafe(self):
