@@ -80,6 +80,10 @@ class DroneController:
             'armed': self.drone.control.is_armed() if is_conn and getattr(self.drone, 'control', None) else False,
             'mode': self.drone.control.get_mode() if is_conn and getattr(self.drone, 'control', None) else 'Unknown'
         }
+
+    #Navigation methods and patterns
+    def fly_circle(self):
+        pass
     
     # Camera methods
     def take_photo(self):

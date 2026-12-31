@@ -12,70 +12,16 @@ from pymavlink import mavutil
 from drone.connection import Connection
 from drone.control import Control
 from drone.exceptions import ConnectionError as DroneConnectionError
+from drone.survey_patterns import SurveyPatterns
 from drone.telemetry import Telemetry
 from drone.message_receiver import MessageReceiver
 from drone.config import config
+from drone.waypoint import Waypoint
 import math
 from math import radians, sin, cos, sqrt, asin
 
 # Configure module-specific logger
 logger = logging.getLogger(__name__)
-
-class Waypoint:
-    """Represents a single waypoint in a mission."""
-    def __init__(self, latitude: float, longitude: float, altitude: float, 
-                 hold_time: float = 0, acceptance_radius: float = 5,
-                 camera_action: str = "none", camera_delay: float = 0):
-        """
-        Initialize a waypoint.        
-        Parameters:
-            latitude: float - Latitude in decimal degrees
-            longitude: float - Longitude in decimal degrees  
-            altitude: float - Altitude in meters
-            hold_time: float - Time to hold at waypoint in seconds
-            acceptance_radius: float - Radius in meters to consider waypoint reached
-            camera_action: str - Camera action ("none", "photo", "video_start", "video_stop")
-            camera_delay: float - Additional delay after camera action in seconds
-        """
-        self.latitude = latitude
-        self.longitude = longitude
-        self.altitude = altitude
-        self.hold_time = hold_time
-        self.acceptance_radius = acceptance_radius
-        self.camera_action = camera_action
-        self.camera_delay = camera_delay
-        
-    @classmethod
-    def from_dict(cls, data):
-        return cls(
-                latitude=data["latitude"],
-                longitude=data['longitude'],
-            altitude=data['altitude'],
-            hold_time=data.get('hold_time', 0),
-            acceptance_radius=data.get('acceptance_radius', 5),
-            camera_action=data.get('camera_action', 'none'),
-            camera_delay=data.get('camera_delay', 0),
-        )
-
-    def to_dict(self) -> dict:
-        """Convert waypoint to dictionary representation."""
-        return {
-            "latitude": self.latitude,
-            "longitude": self.longitude,
-            "altitude": self.altitude,
-            "hold_time": self.hold_time,
-            "acceptance_radius": self.acceptance_radius,
-            "camera_action": self.camera_action,
-            "camera_delay": self.camera_delay
-        }
-    
-    def to_tuple(self) -> Tuple[float, float, float]:
-        """Convert waypoint to tuple representation (lat, lon, alt)."""
-        return (self.latitude, self.longitude, self.altitude)
-    
-    def __repr__(self):
-        return (f"Waypoint(lat={self.latitude:.7f}, lon={self.longitude:.7f}, "
-                f"alt={self.altitude:.1f}m, hold={self.hold_time}s)")
 
 class Navigation:
     """
@@ -101,6 +47,8 @@ class Navigation:
         self.current_waypoint_index = 0
         self.current_waypoint = None
         self.mission_running = False
+        self.survey = SurveyPatterns(self)
+        self.pattern = None
 
     def _check_connection(self):
         """Ensure the vehicle is connected."""
@@ -281,7 +229,6 @@ class Navigation:
     def _execute_camera_action(self, action: str):
         """
         Execute camera action at waypoint.
-        
         Parameters:
             action: str - Camera action ("photo", "video_start", "video_stop")
         """
@@ -396,6 +343,124 @@ class Navigation:
         if result:
             self.clear_waypoints()
         return result
+
+    def fly_survey_pattern(self, pattern_type: str, **kwargs) -> bool:
+        """
+        Fly a survey pattern.
+        Parameters:
+            pattern_type: str - Type of pattern (rectangle, circular, etc.)
+            **kwargs: Pattern-specific parameters
+            
+        Returns:
+            bool - True if pattern completed
+        """
+        pattern_handlers = {
+            "lawnmower": self.survey.fly_lawnmower,
+            "spiral": self.survey.fly_spiral,
+            "mapping": self.survey.fly_mapping,
+            "rectangle": self.fly_rectangle_pattern,
+            "circular": self.fly_circular_pattern,
+            "polygon": self.fly_polygon_pattern,
+        }
+        handler = pattern_handlers.get(pattern_type.lower())
+        if handler is None:
+            raise ValueError(f"Unknown survey pattern type: {pattern_type}")
+        result = handler(**kwargs)
+        self.pattern = self.survey.current_pattern
+        return result
+
+    def fly_lawnmower_pattern(self, center_lat: float, center_lon: float,
+                             altitude: float, length: float, width: float,
+                             heading: float = 0.0, 
+                             spacing: float = 10.0) -> bool:
+        """
+        Fly a lawnmower (grid) pattern.
+        Parameters:
+            center_lat: float - Center latitude
+            center_lon: float - Center longitude
+            altitude: float - Flight altitude in meters
+            length: float - Pattern length in meters
+            width: float - Pattern width in meters
+            heading: float - Pattern heading in degrees (0 = North)
+            spacing: float - Line spacing in meters
+            
+        Returns:
+            bool - True if pattern completed
+        """
+        result = self.survey.fly_lawnmower(
+            center_lat, center_lon, altitude,
+            area_width=width, area_length=length,
+            spacing=spacing, heading=heading
+        )
+        self.pattern = self.survey.current_pattern
+        return result
+    
+    def fly_polygon_pattern(self, center_lat: float, center_lon: float,
+                            altitude: float, radius: float, 
+                            num_sides: int = 6) -> bool:
+        """
+        Fly a polygon pattern around a center point.
+        Parameters:
+            center_lat: float - Center latitude
+            center_lon: float - Center longitude
+            altitude: float - Flight altitude in meters
+            radius: float - Polygon radius in meters
+            num_sides: int - Number of sides in polygon
+            
+        Returns:
+            bool - True if pattern completed
+        """
+        logger.info(f"Starting polygon pattern at {altitude}m altitude, radius {radius}m, {num_sides} sides")
+
+        for i in range(num_sides + 1):
+            angle = 2 * math.pi * i / num_sides
+            dx = radius * math.cos(angle)
+            dy = radius * math.sin(angle)
+            lat_offset = dy / config.navigation.METERS_PER_DEGREE
+            lon_offset = dx / (config.navigation.METERS_PER_DEGREE * math.cos(math.radians(center_lat)))
+            self.add_waypoint(center_lat + lat_offset, center_lon + lon_offset, altitude)
+
+        # Execute the pattern (last waypoint repeats the first to close the polygon)
+        result = self.execute_mission()
+        if result:
+            self.clear_waypoints()
+        return result
+
+    def stop_pattern(self):
+        """Stop the current pattern/mission."""
+        self.survey.abort_pattern()
+        self.abort_mission()
+
+    def clear_pattern(self):
+        """Clear the current pattern."""
+        self.pattern = None
+        self.survey.current_pattern = None
+
+    def get_pattern_status(self):
+        """Get the status of the current pattern."""
+        if self.mission_running:
+            return "Mission running"
+        return "No pattern active"
+
+    def get_pattern_progress(self):
+        """Get the progress of the current pattern (0.0 to 1.0)."""
+        if not self.waypoints:
+            return 0
+        return self.current_waypoint_index / len(self.waypoints)
+
+    def spiral_pattern(self, **kwargs) -> bool:
+        """Fly a spiral search pattern. Keyword args are passed to SurveyPatterns.fly_spiral."""
+        result = self.survey.fly_spiral(**kwargs)
+        self.pattern = self.survey.current_pattern
+        return result
+
+    def get_pattern_remaining(self):
+        """Get the number of waypoints remaining in the current pattern."""
+        return max(0, len(self.waypoints) - self.current_waypoint_index)
+
+    def get_pattern_total(self):
+        """Get the total number of waypoints in the current pattern."""
+        return len(self.waypoints)
     
     def fly_circular_pattern(self, center_lat: float, center_lon: float,
                              altitude: float, radius: float, 

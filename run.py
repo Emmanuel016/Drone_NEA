@@ -1,7 +1,6 @@
 """
 Entry point for running the DroneNEA Flask application.
 """
-
 import os
 from gui import create_app
 from drone.config import setup_logging

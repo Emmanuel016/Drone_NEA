@@ -6,11 +6,16 @@ Author: Emmanuel Ugwu
 Project: DroneNEA
 """
 
+from __future__ import annotations
+
 import logging
 import math
-from typing import List, Tuple, Optional, Dict, Any
-from drone.navigations import Waypoint, Navigation
+from typing import List, Tuple, Optional, Dict, Any, TYPE_CHECKING
+from drone.waypoint import Waypoint
 from drone.config import config
+
+if TYPE_CHECKING:
+    from drone.navigations import Navigation
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +26,6 @@ class SurveyPattern:
     def __init__(self, navigation: Navigation):
         """
         Initialize survey pattern controller.
-        
         Parameters:
             navigation: Navigation - Navigation system instance
         """
@@ -31,7 +35,6 @@ class SurveyPattern:
     def _offset_point(self, lat: float, lon: float, dx: float, dy: float) -> Tuple[float, float]:
         """
         Convert meter offsets to latitude/longitude.
-        
         Parameters:
             lat: float - Starting latitude
             lon: float - Starting longitude
@@ -49,17 +52,16 @@ class SurveyPattern:
         """Generate waypoints for the pattern. Must be implemented by subclasses."""
         raise NotImplementedError("Subclasses must implement generate_waypoints()")
     
-    def execute_pattern(self, timeout_per_waypoint: int = config.navigation.MODE_CHANGE_TIMEOUT) -> bool:
+    def execute_pattern(self, timeout_per_waypoint: int = config.flight.MODE_CHANGE_TIMEOUT, **kwargs) -> bool:
         """
         Execute the survey pattern.
-        
         Parameters:
             timeout_per_waypoint: int - Maximum time per waypoint in seconds
-            
+            **kwargs: Pattern-specific parameters passed to generate_waypoints()
         Returns:
             bool - True if pattern completed successfully
         """
-        waypoints = self.generate_waypoints()
+        waypoints = self.generate_waypoints(**kwargs)
         
         if not waypoints:
             logger.warning(f"No waypoints generated for {self.pattern_type} pattern")
@@ -81,7 +83,6 @@ class LawnmowerPattern(SurveyPattern):
     Lawnmower (grid) survey pattern for area coverage.
     Ideal for mapping, inspection, and search operations.
     """
-    
     def __init__(self, navigation: Navigation):
         super().__init__(navigation)
         self.pattern_type = "lawnmower"
@@ -99,8 +100,7 @@ class LawnmowerPattern(SurveyPattern):
         hold_time: float = 0
     ) -> List[Waypoint]:
         """
-        Generate waypoints for lawnmower pattern.
-        
+        Generate waypoints for lawnmower pattern.        
         Parameters:
             center_lat: float - Center latitude of survey area
             center_lon: float - Center longitude of survey area
@@ -111,12 +111,10 @@ class LawnmowerPattern(SurveyPattern):
             heading: float - Heading of survey area in degrees (0 = North)
             photo_interval: float - Take photo every X meters (0 = no photos)
             hold_time: float - Hold time at each waypoint in seconds
-            
         Returns:
             List[Waypoint] - List of waypoints for the pattern
         """
         logger.info(f"Generating lawnmower pattern: {area_width}x{area_length}m, spacing {spacing}m")
-        
         waypoints = []
         heading_rad = math.radians(heading)
         
@@ -408,7 +406,6 @@ class SurveyPatterns:
     ) -> bool:
         """
         Execute lawnmower survey pattern.
-        
         Parameters:
             center_lat: float - Center latitude
             center_lon: float - Center longitude
